@@ -3,6 +3,7 @@
  * ping.zrx.one : compte les instances volontaires des applications libres de zrx.one.
  *
  *   POST /                {"instance","app","version","comptes","actifs_30j"}  une instance donne ses chiffres
+ *   POST /                {"instance","app","version"}                         un logiciel PC, ou une app qui tait ses comptes
  *   POST /                {"instance","retirer":true}                          une instance se retire
  *   GET  /                la page publique des totaux
  *   GET  /?format=json    les mêmes totaux, avec l'historique par jour
@@ -12,12 +13,19 @@
 declare(strict_types=1);
 
 const APPS = [
+    'auto-improve-master' => 'Auto-Improve Master',
     'gamefinder' => 'GameFinder',
     'giftfinder' => 'GiftFinder',
+    'hodag' => 'Hodag',
+    'hwctrl' => 'HWCTRL',
+    'icod' => 'ICOD',
     'learn2drive' => 'Learn2Drive',
     'moviefinder' => 'MovieFinder',
+    'relicbox' => 'RelicBox',
     'solocial' => 'Solocial',
 ];
+const PC = ['auto-improve-master', 'hodag', 'hwctrl', 'relicbox'];  // Logiciels PC : comptés à part, sans comptes.
+const NO_ACCOUNTS = [...PC, 'icod'];                                // Leur nombre de comptes n'est ni demandé, ni gardé.
 const SILENCE_DAYS = 30;        // Sans nouvelles depuis 30 jours, une instance est effacée.
 const HISTORY_DAYS = 730;       // Totaux par jour, gardés deux ans.
 const MAX_BODY = 1024;
@@ -138,8 +146,9 @@ function receive(string $dir): void
     if (!is_string($app) || !isset(APPS[$app])) throw new Refus('Application inconnue.');
     $version = $in['version'] ?? null;
     if (!is_string($version) || !preg_match('/^\d{1,4}\.\d{1,4}\.\d{1,4}$/D', $version)) throw new Refus('Champ « version » invalide.');
-    $accounts = count_field($in, 'comptes');
-    $active = count_field($in, 'actifs_30j');
+    $silent = in_array($app, NO_ACCOUNTS, true);
+    $accounts = $silent ? 0 : count_field($in, 'comptes');
+    $active = $silent ? 0 : count_field($in, 'actifs_30j');
     if ($active > $accounts) throw new Refus('Plus de comptes actifs que de comptes.');
 
     $full = false;
@@ -177,7 +186,10 @@ try {
 
 $instances = alive($data['instances']);
 $byApp = totals($instances);
-$sum = fn(string $k): int => array_sum(array_column($byApp, $k));
+$pc = array_intersect_key($byApp, array_flip(PC));
+$web = array_diff_key($byApp, $pc);
+$installs = array_sum(array_column($pc, 'instances'));
+$sum = fn(string $k): int => array_sum(array_column($web, $k));
 $total = ['instances' => $sum('instances'), 'comptes' => $sum('comptes'), 'actifs' => $sum('actifs')];
 $versions = [];
 foreach ($instances as $i) $versions[$i['app']][$i['version']] = ($versions[$i['app']][$i['version']] ?? 0) + 1;
@@ -185,12 +197,14 @@ foreach ($versions as &$list) uksort($list, fn($a, $b) => version_compare((strin
 unset($list);
 
 if (($_GET['format'] ?? '') === 'json') {
-    reply(200, ['total' => $total, 'applications' => (object) $byApp, 'versions' => (object) $versions, 'jours' => (object) $data['jours']]);
+    reply(200, ['total' => $total, 'installations_pc' => $installs, 'applications' => (object) $byApp, 'versions' => (object) $versions, 'jours' => (object) $data['jours']]);
 }
 
 $e = fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 $nf = fn(int $n): string => number_format($n, 0, ',', "\u{202F}");
 $s = fn(int $n): string => $n > 1 ? 's' : '';
+$name = fn(string $app): string => $e(APPS[$app] ?? $app) . '<small>' . $e(implode(', ', array_map(fn($v, $n) => "$v ($n)", array_keys($versions[$app]), $versions[$app]))) . '</small>';
+$pcTitle = $nf($installs) . ' installation' . $s($installs) . ' active' . $s($installs) . ' sur PC';
 header('Content-Type: text/html; charset=utf-8');
 header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 ?>
@@ -199,8 +213,8 @@ header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Combien d’instances ? | zrx.one</title>
-<meta name="description" content="Le nombre d’instances et de comptes des applications libres de zrx.one, compté avec l’accord de chaque administrateur.">
+<title>Combien d’utilisateurs ? | zrx.one</title>
+<meta name="description" content="Combien de gens utilisent les logiciels libres de zrx.one, compté avec leur accord.">
 <style>
 :root { color-scheme: dark; --bg: #0a0d14; --text: #f3f5fa; --soft: #b9c2d3; --line: #283041; }
 * { box-sizing: border-box; }
@@ -223,31 +237,47 @@ small { display: block; color: var(--soft); font-weight: 400; }
 </head>
 <body>
 <main>
-<?php if (!$total['instances']): ?>
+<?php if (!$byApp): ?>
   <h1>Aucune instance ne s’est encore déclarée.</h1>
-  <p>Les chiffres apparaîtront ici dès qu’un administrateur acceptera de participer.</p>
-<?php else: ?>
+  <p>Les chiffres apparaîtront ici dès que quelqu’un acceptera de participer.</p>
+<?php endif ?>
+<?php if ($web): ?>
   <h1><?= $nf($total['instances']) ?> instance<?= $s($total['instances']) ?>, <?= $nf($total['actifs']) ?> compte<?= $s($total['actifs']) ?> actif<?= $s($total['actifs']) ?> en 30 jours</h1>
   <p>C’est un minimum : seules les instances dont l’administrateur a dit oui sont comptées. Une personne inscrite sur deux instances compte deux fois.</p>
   <div class="scroll"><table>
     <thead><tr><th scope="col">Application</th><th scope="col">Instances</th><th scope="col">Comptes</th><th scope="col">Actifs</th></tr></thead>
     <tbody>
-<?php foreach ($byApp as $app => $t): ?>
-      <tr><th scope="row"><?= $e(APPS[$app] ?? $app) ?><small><?= $e(implode(', ', array_map(fn($v, $n) => "$v ($n)", array_keys($versions[$app]), $versions[$app]))) ?></small></th><td><?= $nf($t['instances']) ?></td><td><?= $nf($t['comptes']) ?></td><td><?= $nf($t['actifs']) ?></td></tr>
+<?php foreach ($web as $app => $t): ?>
+      <tr><th scope="row"><?= $name($app) ?></th><td><?= $nf($t['instances']) ?></td><?php if (in_array($app, NO_ACCOUNTS, true)): ?><td colspan="2">non demandés</td><?php else: ?><td><?= $nf($t['comptes']) ?></td><td><?= $nf($t['actifs']) ?></td><?php endif ?></tr>
 <?php endforeach ?>
     </tbody>
   </table></div>
-  <p><small>Sous chaque nom : les versions installées, et le nombre d’instances entre parenthèses.</small></p>
 <?php endif ?>
-  <h2>Ce que chaque instance envoie</h2>
-  <p>Une fois par semaine, si son administrateur l’a accepté :</p>
+<?php if ($pc): ?>
+  <?= $web ? "<h2>$pcTitle</h2>" : "<h1>$pcTitle</h1>" ?>
+
+  <p>Des logiciels qui s’installent sur un ordinateur, sans compte. Une installation correspond à peu près à une personne. Là aussi, seules celles qui ont dit oui sont comptées.</p>
+  <div class="scroll"><table>
+    <thead><tr><th scope="col">Logiciel</th><th scope="col">Installations</th></tr></thead>
+    <tbody>
+<?php foreach ($pc as $app => $t): ?>
+      <tr><th scope="row"><?= $name($app) ?></th><td><?= $nf($t['instances']) ?></td></tr>
+<?php endforeach ?>
+    </tbody>
+  </table></div>
+<?php endif ?>
+<?php if ($byApp): ?>
+  <p><small>Sous chaque nom : les versions installées, et leur nombre entre parenthèses.</small></p>
+<?php endif ?>
+  <h2>Ce qui est envoyé</h2>
+  <p>Une fois par semaine au plus, si la personne qui a installé l’application l’a accepté :</p>
   <ul>
-    <li>un numéro tiré au hasard, pour ne pas la compter deux fois ;</li>
+    <li>un numéro tiré au hasard, pour ne pas compter deux fois ;</li>
     <li>le nom de l’application et sa version ;</li>
-    <li>le nombre de comptes, et combien ont servi depuis 30 jours.</li>
+    <li>pour les applications web, sauf ICOD : le nombre de comptes, et combien ont servi depuis 30 jours.</li>
   </ul>
-  <p>Aucun nom, aucune adresse e-mail, aucun contenu, aucune adresse de site. L’adresse IP du serveur n’est pas enregistrée avec ces chiffres.</p>
-  <p>L’administrateur peut arrêter à tout moment : son instance est alors retirée. Une instance silencieuse depuis <?= SILENCE_DAYS ?> jours l’est aussi.</p>
+  <p>Aucun nom, aucune adresse e-mail, aucun contenu, aucune adresse de site, rien sur l’ordinateur. L’adresse IP n’est pas enregistrée avec ces chiffres.</p>
+  <p>Chacun peut arrêter à tout moment : son installation est alors retirée. Une installation silencieuse depuis <?= SILENCE_DAYS ?> jours l’est aussi.</p>
   <p><a href="https://zrx.one/">Voir les applications</a> · <a href="?format=json">Ces chiffres en JSON</a></p>
 </main>
 </body>

@@ -60,6 +60,24 @@ test('page vide, puis compte, mise à jour sans doublon et retrait', async () =>
   assert.deepEqual(s.total, { instances: 1, comptes: 1, actifs: 1 });
 });
 
+test('logiciels PC à part, et aucun nombre de comptes gardé pour eux ni pour ICOD', async () => {
+  const before = (await stats()).total;
+  const pc = { instance: crypto.randomUUID(), app: 'hodag', version: '1.10.0' };
+  const icod = { instance: crypto.randomUUID(), app: 'icod', version: '0.1.6' };
+  assert.equal((await post(pc)).status, 200);
+  assert.equal((await post({ ...icod, comptes: 7, actifs_30j: 7 })).status, 200);
+  const s = await stats();
+  assert.equal(s.installations_pc, 1);
+  assert.deepEqual(s.total, { ...before, instances: before.instances + 1 });
+  assert.deepEqual(s.applications.icod, { instances: 1, comptes: 0, actifs: 0 });
+  const html = await (await fetch(url)).text();
+  assert.match(html, /<h2>1 installation active sur PC<\/h2>/);
+  assert.match(html, /ICOD<small>0\.1\.6 \(1\)<\/small><\/th><td>1<\/td><td colspan="2">non demandés/);
+  assert.doesNotMatch(html, /Warning|Notice|Deprecated/);
+  for (const { instance } of [pc, icod]) await post({ instance, retirer: true });
+  assert.deepEqual((await stats()).total, before);
+});
+
 test('ni adresse IP ni numéro en clair dans le fichier ou les pages', async () => {
   const a = ping();
   await post(a);

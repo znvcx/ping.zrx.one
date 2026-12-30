@@ -1,8 +1,11 @@
 # ping.zrx.one
 
-Compte les instances des applications libres de zrx.one, avec l'accord de chaque administrateur. La page publique montre les totaux.
+Compte les instances et les installations des logiciels libres de zrx.one, avec l'accord de la personne qui les a installés. La page publique montre les totaux.
 
-Applications reconnues : GameFinder, GiftFinder, Learn2Drive, MovieFinder, Solocial. Pour en ajouter une, complète `APPS` en haut de `www/index.php`.
+- Applications web : GameFinder, GiftFinder, ICOD, Learn2Drive, MovieFinder, Solocial. Elles donnent leur nombre de comptes, sauf ICOD.
+- Logiciels PC : Auto-Improve Master, Hodag, HWCTRL, RelicBox. Une installation compte pour une.
+
+Pour en ajouter, complète `APPS` en haut de `www/index.php`, et `PC` ou `NO_ACCOUNTS` si besoin. Mets ce fichier en ligne avant de publier l'application : le service refuse un nom qu'il ne connaît pas.
 
 ## Mettre en ligne
 
